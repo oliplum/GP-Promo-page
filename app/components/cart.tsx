@@ -74,17 +74,33 @@ export default function Cart({ selectedEvents, allEvents }: CartProps) {
         setIsProcessing(true);
 
         try {
+            // Validate amount before creating checkout data
+            if (!total || total <= 0 || isNaN(total)) {
+                console.error('Invalid total:', total, 'selectedEvents:', Array.from(selectedEvents));
+                throw new Error(`Invalid total amount: ${total}. Please refresh and try again.`);
+            }
+
             // Store checkout data in sessionStorage (backup method)
             const checkoutData = {
                 firstName: formData.firstName,
                 lastName: formData.lastName,
                 email: formData.email,
                 selectedEvents: Array.from(selectedEvents),
-                total,
+                subtotal: Number(total.toFixed(2)),
+                discountPercent: 0,
+                discountAmount: 0.00,
+                total: Number(total.toFixed(2)),
                 currency
             };
             
+            console.log('Checkout data prepared:', checkoutData);
             sessionStorage.setItem('checkoutData', JSON.stringify(checkoutData));
+
+            console.log('Creating PayPal order with:', {
+                amount: total,
+                currency: currency === '£' ? 'GBP' : currency,
+                selectedEvents: Array.from(selectedEvents)
+            });
 
             // Create PayPal order and send checkout data to be stored in database
             const response = await fetch('/api/paypal/create-order', {
@@ -97,13 +113,28 @@ export default function Cart({ selectedEvents, allEvents }: CartProps) {
                 })
             });
 
-            const data = await response.json();
+            console.log('Response received - status:', response.status, 'ok:', response.ok);
+            console.log('Response headers:', Object.fromEntries(response.headers.entries()));
+
+            const responseText = await response.text();
+            console.log('Raw response text:', responseText);
+
+            let data;
+            try {
+                data = responseText ? JSON.parse(responseText) : {};
+            } catch (parseError) {
+                console.error('Failed to parse response as JSON:', parseError);
+                console.error('Response text was:', responseText);
+                throw new Error('Invalid JSON response from server: ' + responseText.substring(0, 100));
+            }
             
-            console.log('Create order response:', data);
+            console.log('Parsed response data:', data);
+            console.log('Has approveUrl?', !!data.approveUrl);
 
             if (!response.ok || !data.approveUrl) {
-                console.error('Order creation failed:', data);
-                const errorMsg = data.error || data.details || 'Failed to create order';
+                console.error('Order creation failed - response.ok:', response.ok);
+                console.error('Order creation failed - data:', JSON.stringify(data, null, 2));
+                const errorMsg = data.error || data.details || data.message || 'Failed to create order - no error details provided';
                 throw new Error(errorMsg);
             }
 
